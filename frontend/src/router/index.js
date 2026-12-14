@@ -2,7 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 
 import LoginView from '../views/LoginView.vue'
-import ChatView from '../views/ChatView.vue'
+const ChatView = () => import('../views/ChatView.vue')
 
 const router = createRouter({
   history: createWebHistory(),
@@ -15,6 +15,12 @@ const router = createRouter({
       path: '/login',
       name: 'login',
       component: LoginView,
+    },
+    {
+      path: '/register',
+      name: 'register',
+      component: LoginView,
+      props: { registering: true },
     },
     {
       path: '/demo',
@@ -51,7 +57,7 @@ router.beforeEach(async (to) => {
 
   if (to.path === '/chat' && authStore.demoMode) return '/demo'
 
-  if (to.path === '/login' && authStore.isLoggedIn) {
+  if (['login', 'register'].includes(to.name) && authStore.isLoggedIn) {
     return authStore.demoMode ? '/demo' : '/chat'
   }
 })

@@ -31,21 +31,20 @@ export function useChat() {
   const currentMessages = computed(() => messageStore.getMessagesByRoom(roomStore.selectedRoomId))
   const isCurrentRoomLoading = computed(() => messageStore.isRoomLoading(roomStore.selectedRoomId))
   const currentRoomError = computed(() => messageStore.errors[roomStore.selectedRoomId] || '')
-  const userInitial = computed(() => (authStore.user?.username || 'M').charAt(0).toUpperCase())
   const composer = useComposer({ roomStore, messageStore, onSent: async () => { await scrollMessagesToBottom('smooth'); markRead() } })
-  const { draftMessage, replyDraft, sendError, sending, uploading, canSend, clearReplyDraft, handleSendMessage, handleUploadAndSendAttachment } = composer
+  const { replyDraft, sendError, sending, uploading, clearReplyDraft, handleSendMessage, stageFile } = composer
   const isMine = (message) => message.sender_id === authStore.user?.id
   const getSenderLabel = (message) => isMine(message) ? '我' : (message.sender_username || '成员')
-  const getRoomInitial = (room) => (room.display_name || 'M').charAt(0)
   const canRecallMessage = (message) => !!message && !message.is_recalled && isMine(message)
   const canReplyMessage = (message) => !!message && !message.is_recalled
   const getMessageAttachments = (message) => Array.isArray(message?.attachments) ? message.attachments : []
-  const getImageAttachments = (message) => getMessageAttachments(message).filter((item) => item.attachment_type === 'image')
-  const getFileAttachments = (message) => getMessageAttachments(message).filter((item) => item.attachment_type === 'file')
-  const getReplyTargetMessage = (message) => currentMessages.value.find((item) => item.id === message.reply_to_message_id) || message.replied_message || null
+  const byId = computed(() => new Map(currentMessages.value.map(item => [item.id, item])))
+  const getReplyTargetMessage = (message) => byId.value.get(message.reply_to_message_id) || message.replied_message || null
+  watch(() => replyDraft.value && byId.value.get(replyDraft.value.messageId)?.is_recalled, recalled => {
+    if (recalled) clearReplyDraft()
+  })
   const getReplyPreviewTitle = (message) => { const target = getReplyTargetMessage(message); return target ? `回复 ${getSenderLabel(target)}` : '回复消息' }
   const getReplyPreviewContent = (message) => previewText(getReplyTargetMessage(message))
-  const composerPlaceholder = computed(() => '输入消息…')
   const socket = useRoomSocket({ token: () => authStore.demoMode ? '' : authStore.token, onConnecting: (roomId) => {
     const loaded = messageStore.getMessagesByRoom(roomId)
     return { afterId: loaded.at(-1)?.id, ids: loaded.map((message) => message.id), stick: isNearBottom.value }
@@ -66,22 +65,26 @@ export function useChat() {
     if (payload.event === 'room_created') { await handleRefreshRooms(); return }
     if (payload.event === 'room_updated') {
       const message = payload.data?.message
-      if (message) roomStore.updateActivity(message, message.room_id !== roomStore.selectedRoomId && !isMine(message))
+      if (message) roomStore.updateActivity(message, (sidebarOpen.value || message.room_id !== roomStore.selectedRoomId) && !isMine(message))
       if (!roomStore.rooms.some((room) => room.id === payload.data?.room_id)) await handleRefreshRooms()
     }
   } })
   const wsStatus = computed(() => authStore.demoMode ? 'connected' : socket.wsStatus.value)
   const wsStatusText = computed(() => authStore.demoMode ? '演示空间' : ({ connecting: '正在连接', connected: '实时连接', error: '正在恢复连接', closed: '正在恢复连接', idle: '连接未建立' }[wsStatus.value]))
-  const wsStatusClass = computed(() => wsStatus.value)
 
   function markRead() {
+    if (sidebarOpen.value) return
     const roomId = roomStore.selectedRoomId
     const messageId = currentMessages.value.at(-1)?.id
     if (!messageId || (readThrough.get(roomId) || 0) >= messageId) return
     readThrough.set(roomId, messageId)
     roomStore.markRead(roomId, messageId).catch(() => { if (readThrough.get(roomId) === messageId) readThrough.delete(roomId) })
   }
+  watch(sidebarOpen, (open) => {
+    if (!open && isNearBottom.value) markRead()
+  }, { flush: 'post' })
   function updateScrollState() {
+    if (sidebarOpen.value) return
     const element = messageScrollRef.value
     isNearBottom.value = !element || element.scrollHeight - element.scrollTop - element.clientHeight < 80
     showScrollToBottom.value = !isNearBottom.value
@@ -108,19 +111,21 @@ export function useChat() {
   function handleReplyMessage(message) {
     if (canReplyMessage(message)) replyDraft.value = { messageId: message.id, senderLabel: getSenderLabel(message), previewText: previewText(message) }
   }
-  async function handleReplyPreviewClick(message) {
+  async function locateMessage(id) {
     const roomId = roomStore.selectedRoomId
+    const generation = roomGeneration
     try {
-      if (!currentMessages.value.some((item) => item.id === message.reply_to_message_id)) await messageStore.fetchContext(roomId, message.reply_to_message_id)
-      if (roomId !== roomStore.selectedRoomId) return
+      if (!byId.value.has(id)) await messageStore.fetchContext(roomId, id)
+      if (generation !== roomGeneration) return
       await nextTick()
-      const target = messageScrollRef.value?.querySelector(`[data-message-id="${message.reply_to_message_id}"]`)
+      const target = messageScrollRef.value?.querySelector(`[data-message-id="${id}"]`)
       if (target) {
         target.scrollIntoView({ block: 'center', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
-        clearTimeout(jumpTimer); activeJumpMessageId.value = message.reply_to_message_id
+        clearTimeout(jumpTimer); activeJumpMessageId.value = id
         jumpTimer = setTimeout(() => { activeJumpMessageId.value = null }, 1800)
       }
-    } catch (error) { sendError.value = errorText(error, '原消息加载失败，请重试') }
+      else sendError.value = '未找到原消息'
+    } catch (error) { if (generation === roomGeneration) sendError.value = errorText(error, '原消息加载失败，请重试') }
   }
   async function handleRoomEvent(payload, roomId) {
     if (roomId !== roomStore.selectedRoomId) return
@@ -129,7 +134,7 @@ export function useChat() {
       if (!message?.id) return
       const stick = isNearBottom.value || isMine(message)
       messageStore.appendOrUpdateMessage(roomId, message)
-      roomStore.updateActivity(message)
+      roomStore.updateActivity(message, sidebarOpen.value && !isMine(message) && payload.event === 'new_message')
       if (replyDraft.value?.messageId === message.id && message.is_recalled) clearReplyDraft()
       await nextTick()
       if (roomId !== roomStore.selectedRoomId) return
@@ -161,7 +166,8 @@ export function useChat() {
   async function handleFileChange(event) {
     const file = event.target.files?.[0]
     if (!file) return
-    try { await handleUploadAndSendAttachment(file) } finally { event.target.value = '' }
+    stageFile(file)
+    event.target.value = ''
   }
   async function handleRecallMessage(message) {
     if (!canRecallMessage(message) || recallingMessageId.value) return
@@ -203,14 +209,15 @@ export function useChat() {
   async function handleResetDemo() {
     resettingDemo.value = true
     readThrough.clear()
-    resetDemo(); roomStore.clearRooms(); messageStore.clearMessages()
+    resetDemo(); roomStore.clearRooms(); messageStore.clearMessages(); composer.clearDrafts()
     await handleRefreshRooms()
     resettingDemo.value = false
   }
+  const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
   function formatTime(isoString) {
     if (!isoString) return ''
     const date = new Date(isoString.endsWith('Z') || /[+-]\d\d:\d\d$/.test(isoString) ? isoString : `${isoString}Z`)
-    return Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+    return Number.isNaN(date.getTime()) ? '' : clock.format(date)
   }
   function formatFileSize(size) {
     const bytes = Number(size) || 0
@@ -225,5 +232,15 @@ export function useChat() {
   }, { flush: 'sync', immediate: true })
   onMounted(async () => { await handleRefreshRooms(); if (!authStore.demoMode && !stopped) userSocket.connect('users') })
   onBeforeUnmount(() => { stopped = true; roomGeneration++; clearTimeout(jumpTimer) })
-  return { authStore, roomStore, messageStore, messageScrollRef, fileInputRef, sidebarOpen, recallingMessageId, activeJumpMessageId, currentMessages, isCurrentRoomLoading, currentRoomError, userInitial, wsStatus, wsStatusText, wsStatusClass, composerPlaceholder, showScrollToBottom, hasUnreadIncoming, resettingDemo, ...composer, roleLabel, previewText, getRoomInitial, isMine, getSenderLabel, canReplyMessage, canRecallMessage, getReplyTargetMessage, getReplyPreviewTitle, getReplyPreviewContent, getMessageAttachments, getImageAttachments, getFileAttachments, handleReplyMessage, handleReplyPreviewClick, handleMessageScroll, handleScrollToBottom, handleLoadOlder, loadCurrentRoomMessages, handleRefreshRooms, handlePrivateRoomCreated: handleRoomCreated, handleGroupRoomCreated: handleRoomCreated, handleSelectRoom, handleLogout, handleComposerKeydown, handleReconnect, handlePickFile, handleFileChange, handleRecallMessage, handleResetDemo, handleImageError, handleImageLoad, openAttachment, formatTime, formatFileSize }
+  return {
+    authStore, roomStore, messageStore, messageScrollRef, fileInputRef, sidebarOpen, recallingMessageId,
+    activeJumpMessageId, currentMessages, isCurrentRoomLoading, currentRoomError, wsStatus, wsStatusText,
+    showScrollToBottom, hasUnreadIncoming, resettingDemo, isNearBottom, ...composer,
+    roleLabel, previewText, getSenderLabel, isMine, canReplyMessage, canRecallMessage, getReplyTargetMessage,
+    getReplyPreviewTitle, getReplyPreviewContent, getMessageAttachments,
+    handleReplyMessage, locateMessage, handleMessageScroll, handleScrollToBottom, handleLoadOlder,
+    loadCurrentRoomMessages, handleRefreshRooms, handleRoomCreated, handleSelectRoom, handleLogout,
+    handleComposerKeydown, handleReconnect, handlePickFile, handleFileChange, handleRecallMessage, handleResetDemo,
+    handleImageError, handleImageLoad, openAttachment, formatTime, formatFileSize, scrollMessagesToBottom,
+  }
 }

@@ -178,7 +178,7 @@ curl -fsS --max-time 10 "$PUBLIC_ORIGIN/release.json" | python3 -c 'import json,
 for route in / /login /register /chat /demo /demo/; do
     curl -fsS --max-time 10 "$PUBLIC_ORIGIN$route" | cmp - "$RELEASE/frontend/dist/index.html"
 done
-for asset in /demo/coast.svg /demo/workshop-notes.txt; do
+for asset in /demo/coast.svg /demo/workshop-notes.txt /mango.webp /demo/avatars.webp /demo/weekend.webp; do
     curl -fsS --max-time 10 "$PUBLIC_ORIGIN$asset" | cmp - "$RELEASE/frontend/dist$asset"
 done
 

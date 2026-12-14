@@ -15,6 +15,51 @@ function setup() {
 afterEach(() => { wrappers.splice(0).forEach((wrapper) => wrapper.unmount()) })
 
 describe('发送任务', () => {
+  it('选文件只生成本会话的草稿，移除或切换不会触发上传', async () => {
+    const post = vi.spyOn(api, 'post')
+    const { composer, roomStore } = setup()
+    const file = new File(['hello'], '清单.txt')
+    composer.stageFile(file)
+    expect(composer.canSend.value).toBe(true)
+    roomStore.selectedRoomId = 2
+    expect(composer.stagedFile.value).toBeNull()
+    expect(composer.draftPreview(1)).toBe(file.name)
+    await composer.handleSendMessage()
+    roomStore.selectedRoomId = 1
+    expect(composer.stagedFile.value).toBe(file)
+    composer.stageFile(null)
+    await composer.handleSendMessage()
+    expect(post).not.toHaveBeenCalled()
+  })
+  it('附件发送失败后再次点击发送，复用上传记录和发送编号', async () => {
+    const post = vi.spyOn(api, 'post')
+      .mockResolvedValueOnce({ data: { upload_id: 'only-once', attachment_type: 'file' } })
+      .mockRejectedValueOnce(new Error('timeout'))
+      .mockResolvedValueOnce({ data: { id: 8, room_id: 1 } })
+    const { composer } = setup()
+    composer.stageFile(new File(['notes'], '清单.txt'))
+    await composer.handleSendMessage()
+    expect(composer.failedTask.value).toBeTruthy()
+    await composer.handleSendMessage()
+    expect(post.mock.calls.map(([path]) => path)).toEqual(['/uploads', '/messages', '/messages'])
+    expect(post.mock.calls[1][1]).toEqual(post.mock.calls[2][1])
+    expect(composer.stagedFile.value).toBeNull()
+  })
+  it('发送后立即切出并切回，确认前不能再次发送相同草稿', async () => {
+    let resolve
+    const post = vi.spyOn(api, 'post').mockImplementation(() => new Promise(done => { resolve = done }))
+    const { composer, roomStore } = setup()
+    composer.draftMessage.value = '周五见'
+    const pending = composer.handleSendMessage()
+    roomStore.selectedRoomId = 2
+    roomStore.selectedRoomId = 1
+    await composer.handleSendMessage()
+    expect(post).toHaveBeenCalledTimes(1)
+    resolve({ data: { id: 1, room_id: 1 } })
+    await pending
+    expect(composer.draftMessage.value).toBe('')
+    expect(composer.sending.value).toBe(false)
+  })
   it('连续发送仅提交一次，确认保留用户刚输入的下一条草稿', async () => {
     let resolve
     const post = vi.spyOn(api, 'post').mockImplementation(() => new Promise((done) => { resolve = done }))

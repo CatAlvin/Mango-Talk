@@ -7,6 +7,22 @@ import { mergeMessages, shouldSendOnEnter } from '../lib/messages'
 beforeEach(() => { setActivePinia(createPinia()); sessionStorage.clear() })
 
 describe('消息一致性', () => {
+  it('首屏 24 条与每次向前翻 50 条的分页连续，补齐最后一页后隐藏加载入口', async () => {
+    const history = Array.from({ length: 126 }, (_, index) => ({ id: index + 1 }))
+    const get = vi.spyOn(api, 'get').mockImplementation(async (_, { params: { before_id, limit } }) => ({
+      data: history.filter(item => !before_id || item.id < before_id).slice(-limit),
+    }))
+    const store = useMessageStore()
+    await store.fetchRoomMessages(1)
+    expect(store.getMessagesByRoom(1)).toEqual(history.slice(-24))
+    await store.fetchOlder(1)
+    expect(get.mock.calls[1][1].params).toEqual({ before_id: 103, limit: 50 })
+    await store.fetchOlder(1)
+    expect(store.hasOlder[1]).toBe(true)
+    await store.fetchOlder(1)
+    expect(store.getMessagesByRoom(1)).toEqual(history)
+    expect(store.hasOlder[1]).toBe(false)
+  })
   it('历史请求返回时保留已先收到的实时消息，按ID去重排序', async () => {
     let resolve
     vi.spyOn(api, 'get').mockImplementation(() => new Promise((done) => { resolve = done }))

@@ -68,6 +68,7 @@ backups/*
 # ----------------------
 docs/*.docx
 .deploy/
+/design-qa.md
 docs/internal/
 codesort/code/
 docs/audit/**/uploads/

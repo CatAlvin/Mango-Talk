@@ -10,7 +10,7 @@ export const useMessageStore = defineStore('message', {
   },
   actions: {
     merge(roomId, items) { this.roomMessages[roomId] = mergeMessages(this.roomMessages[roomId] || [], items) },
-    async fetchRoomMessages(roomId, limit = 50) {
+    async fetchRoomMessages(roomId, limit = 24) {
       if (!roomId) return []
       const generation = this.generation
       this.loadingRooms[roomId] = true

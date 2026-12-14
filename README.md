@@ -7,7 +7,9 @@ Mango Talk is a web application for everyday team conversations. It supports pri
 
 ## Try a conversation
 
-Open **[the demo workspace](https://mango-talk.chenglan.tech/demo)** to send a message, reply to an earlier one, share a file, or create a conversation. Changes stay in your browser and survive a refresh; reset restores the sample workspace. The demo uses fictional people and conversations, with its own data service and storage.
+Open **[the demo workspace](https://mango-talk.chenglan.tech/demo)** and search for **物料** in Mango 工作室. Select a result, then use **返回原处** to return to your reading position. Search covers the loaded messages and filenames in the current conversation. You can load earlier history from the search panel.
+
+The demo uses fictional people and conversations. Sent messages stay in this browser until you reset the demo or clear site data. Switching conversations keeps the text, reply and selected file in memory. Upload starts when you send. Use the profile menu to switch between light, dark and system appearance.
 
 ![Mango Talk demo showing group messages, replies and a shared file](docs/assets/demo-desktop.png)
 
@@ -18,7 +20,7 @@ Registered accounts use the same interface with server-backed conversations. HTT
 | Check | Result and scope |
 | :--- | :--- |
 | **48 backend tests passed** | Identity, room permissions, messages, uploads, WebSocket, and legacy migration |
-| **26 frontend tests passed** | Sending, input methods, reconnect cursors, message state, and demo isolation |
+| **35 frontend tests passed** | Sending, input methods, drafts, file handling, search, unread counts, recovery and demo isolation |
 | **4 snapshot-tool tests passed** | Database connection handling and backup failure paths |
 | **1280 × 720 and 390 × 640** | Desktop chat and short-screen dialog checks |
 | **Production build passed** | Commit-matched assets and HTTPS release checks |

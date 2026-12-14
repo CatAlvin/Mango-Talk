@@ -23,6 +23,8 @@ The first history window contains the newest messages, displayed in ascending ID
 
 `useComposer.js` owns send attempts, draft versions, and upload cancellation. `useRoomSocket.js` handles heartbeat, backoff, connection generations, and recovery. Pinia stores merge HTTP confirmations and live events by message ID.
 
+The initial window contains up to 24 messages. Earlier pages fetch up to 50 by cursor. Search matches loaded text and filenames locally, excludes recalls and can request another earlier page. Jumping to a result or quote remembers the visible message and its offset. The composer holds text, reply and file selection per room in memory until submission or exit. The login form warms the chat module after mounting unless the browser reports a slow connection or data saver. Conversation creation and search load on demand.
+
 ## Identity and files
 
 Passwords use scrypt. A verified legacy bcrypt password is rehashed during login. Username and phone identifiers share a uniqueness table. Access tokens have expiry, purpose, and revocation state; REST requests and WebSocket actions recheck the active user.

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="350" viewBox="0 0 960 350" role="img" aria-label="Mango Talk: 48 backend tests, 26 frontend tests, 4 snapshot tests">
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="350" viewBox="0 0 960 350" role="img" aria-label="Mango Talk: 48 backend tests, 35 frontend tests, 4 snapshot tests">
   <rect width="960" height="350" rx="20" fill="#111827"/>
   <path d="M730 0h230v185" fill="none" stroke="#fb923c" stroke-opacity=".12" stroke-width="76"/>
   <g font-family="Segoe UI,Arial,sans-serif">
@@ -10,7 +10,7 @@
     <text x="68" y="263" fill="#fdba74" font-size="30" font-weight="700">48</text>
     <text x="68" y="293" fill="#d1d5db" font-size="14">Backend regression tests</text>
     <rect x="342" y="225" width="270" height="91" rx="12" fill="#ffffff" fill-opacity=".055"/>
-    <text x="362" y="263" fill="#67e8f9" font-size="30" font-weight="700">26</text>
+    <text x="362" y="263" fill="#67e8f9" font-size="30" font-weight="700">35</text>
     <text x="362" y="293" fill="#d1d5db" font-size="14">Frontend regression tests</text>
     <rect x="636" y="225" width="276" height="91" rx="12" fill="#ffffff" fill-opacity=".055"/>
     <text x="656" y="263" fill="#fdba74" font-size="30" font-weight="700">4</text>

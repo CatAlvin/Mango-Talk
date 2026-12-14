@@ -5,8 +5,8 @@ import { flushPromises, mount } from '@vue/test-utils'
 import ChatView from './ChatView.vue'
 import App from '../App.vue'
 import appRouter from '../router'
-import GroupRoomCreator from '../components/GroupRoomCreator.vue'
-import PrivateRoomCreator from '../components/PrivateRoomCreator.vue'
+import RoomCreator from '../components/RoomCreator.vue'
+import MessageSearch from '../components/MessageSearch.vue'
 import { useAuthStore } from '../stores/auth'
 import { DEMO_ACTIVE_KEY, readDemo, resetDemo } from '../lib/demo'
 import http from '../lib/http'
@@ -24,6 +24,130 @@ afterEach(() => { wrappers.splice(0).forEach((wrapper) => wrapper.unmount()); do
 const render = (component, options = {}) => { const wrapper = mount(component, { attachTo: document.body, ...options }); wrappers.push(wrapper); return wrapper }
 
 describe('演示用户流程', () => {
+  it('直接打开注册页可返回登录，并从登录进入独立演示', async () => {
+    sessionStorage.removeItem(DEMO_ACTIVE_KEY)
+    const pinia = createPinia(); setActivePinia(pinia)
+    const post = vi.spyOn(http, 'post')
+    await appRouter.push('/register')
+    const wrapper = render(App, { global: { plugins: [pinia, appRouter] } })
+    expect(wrapper.get('h1').text()).toBe('创建账号')
+    expect(wrapper.find('#confirm-password').exists()).toBe(true)
+    await wrapper.get('.switch button').trigger('click')
+    await flushPromises()
+    expect(appRouter.currentRoute.value.path).toBe('/login')
+    await wrapper.get('form .secondary').trigger('click')
+    await flushPromises()
+    expect(useAuthStore().demoMode).toBe(true)
+    expect(post).not.toHaveBeenCalled()
+  })
+  it('在手机会话列表中收到同一消息的两路通知只加一次未读，返回聊天才确认已读', async () => {
+    sessionStorage.removeItem(DEMO_ACTIVE_KEY)
+    vi.stubGlobal('matchMedia', query => ({ matches: query.includes('max-width') }))
+    const pinia = createPinia(); setActivePinia(pinia)
+    useAuthStore().setAuth('test-token', { id: 8, username: '小林' })
+    const sockets = {}
+    vi.stubGlobal('WebSocket', class {
+      constructor(url) { sockets[new URL(url).pathname] = this }
+      close() {}
+    })
+    vi.spyOn(http, 'get').mockImplementation(async url => ({
+      data: url === '/rooms/mine' ? [{ id: 12, type: 'private', display_name: '小周' }] : [],
+    }))
+    const post = vi.spyOn(http, 'post').mockResolvedValue({ data: {} })
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/chat', component: ChatView }] })
+    await router.push('/chat')
+    const wrapper = render(ChatView, { global: { plugins: [pinia, router] } })
+    await flushPromises()
+    await wrapper.get('[aria-label="打开会话列表"]').trigger('click')
+    const message = { id: 15, room_id: 12, sender_id: 7, content: '明天见', created_at: new Date().toISOString() }
+    sockets['/ws/users'].onmessage({ data: JSON.stringify({ event: 'room_updated', data: { room_id: 12, message } }) })
+    sockets['/ws/rooms/12'].onmessage({ data: JSON.stringify({ event: 'new_message', data: message }) })
+    await flushPromises()
+    expect(wrapper.get('.unread').text()).toBe('1')
+    expect(post).not.toHaveBeenCalled()
+    await wrapper.get('.room-item').trigger('click')
+    await flushPromises()
+    expect(post.mock.calls[0].slice(0, 2)).toEqual(['/rooms/12/read', { message_id: 15 }])
+    expect(wrapper.find('.unread').exists()).toBe(false)
+  })
+  it('演示附件在确认后与正文一起发送，撤回后文件入口消失，全程不请求服务器', async () => {
+    const pinia = createPinia(); setActivePinia(pinia)
+    useAuthStore().enterDemo()
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/demo', component: ChatView }] })
+    await router.push('/demo')
+    const post = vi.spyOn(http, 'post')
+    const wrapper = render(ChatView, { global: { plugins: [pinia, router] } })
+    await flushPromises()
+    const file = new File(['coffee'], '周末备忘.txt', { type: 'text/plain' })
+    const input = wrapper.get('input[type=file]')
+    Object.defineProperty(input.element, 'files', { value: [file] })
+    await input.trigger('change')
+    await wrapper.get('textarea').setValue('带上清单')
+    expect(wrapper.get('.draft-row.file').text()).toContain(file.name)
+    expect(readDemo().uploads).toHaveLength(0)
+    await wrapper.get('[aria-label="发送消息"]').trigger('click')
+    await vi.waitFor(() => expect(readDemo().messages.at(-1).content).toBe('带上清单'))
+    const sent = readDemo().messages.at(-1)
+    expect(sent.attachments[0].original_name).toBe(file.name)
+    expect(wrapper.find('.draft-row.file').exists()).toBe(false)
+    const row = wrapper.get('[data-message-id="' + sent.id + '"]')
+    expect(row.get('.file-card').text()).toContain(file.name)
+    await row.get('.recall-btn').trigger('click')
+    await flushPromises()
+    expect(row.find('a').exists()).toBe(false)
+    expect(post).not.toHaveBeenCalled()
+  })
+  it('查找只命中本会话已加载的正文和文件名，按字面匹配并排除撤回内容', async () => {
+    const chat = {
+      roomStore: { selectedRoomId: 1 }, messageStore: { hasOlder: {}, olderLoading: {} },
+      formatTime: () => '12:00', getSenderLabel: () => '陈予',
+      currentMessages: [
+        { id: 2, content: '看清单', attachments: [{ original_name: '清单.txt' }] },
+        { id: 3, content: '旧清单.txt', is_recalled: true },
+        { id: 4, content: '清单-txt' },
+      ],
+    }
+    const wrapper = render(MessageSearch, { props: { chat, modelValue: '清单.txt' } })
+    expect(wrapper.findAll('.hit')).toHaveLength(1)
+    expect(wrapper.get('mark').text()).toBe('清单.txt')
+    await wrapper.get('.hit').trigger('click')
+    expect(wrapper.emitted('choose')).toEqual([[2]])
+    await wrapper.setProps({ modelValue: '[.*' })
+    expect(wrapper.find('.hit').exists()).toBe(false)
+  })
+  it('筛选会话、切换和重置演示不串用草稿和附件', async () => {
+    const pinia = createPinia(); setActivePinia(pinia)
+    useAuthStore().enterDemo()
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/demo', component: ChatView }] })
+    await router.push('/demo')
+    const wrapper = render(ChatView, { global: { plugins: [pinia, router] } })
+    await flushPromises()
+    await wrapper.get('textarea').setValue('还没写完')
+    const input = wrapper.get('input[type=file]')
+    Object.defineProperty(input.element, 'files', { value: [new File(['abc'], '清单.txt')] })
+    await input.trigger('change')
+    expect(readDemo().uploads).toHaveLength(0)
+    const search = wrapper.get('[aria-label="搜索会话"]')
+    await search.setValue('周末')
+    expect(wrapper.findAll('.room-item')).toHaveLength(1)
+    await wrapper.get('.room-item').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('textarea').element.value).toBe('')
+    expect(wrapper.find('[aria-label="移除附件"]').exists()).toBe(false)
+    await search.setValue('')
+    const original = wrapper.findAll('.room-item').find(item => item.text().includes('Mango 工作室'))
+    expect(original.text()).toContain('草稿')
+    await original.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('textarea').element.value).toBe('还没写完')
+    expect(wrapper.find('[aria-label="移除附件"]').exists()).toBe(true)
+    await wrapper.get('[aria-label="个人菜单"]').trigger('click')
+    await wrapper.findAll('button').find(b => b.text() === '重置演示').trigger('click')
+    await wrapper.get('.reset .primary').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('textarea').element.value).toBe('')
+    expect(wrapper.find('[aria-label="移除附件"]').exists()).toBe(false)
+  })
   it('已登录账号直接进入/demo会卸载旧连接、清除真实缓存，退出仍保留真实凭据', async () => {
     sessionStorage.removeItem(DEMO_ACTIVE_KEY)
     const pinia = createPinia(); setActivePinia(pinia)
@@ -52,7 +176,7 @@ describe('演示用户流程', () => {
     expect(useMessageStore().roomMessages).toEqual({})
   })
   it('群聊对话框可搜索、选人、创建，并能用Escape退出及返回原焦点', async () => {
-    const wrapper = render(GroupRoomCreator)
+    const wrapper = render(RoomCreator, { props: { group: true } })
     const trigger = wrapper.get('[aria-label="新建群聊"]')
     trigger.element.focus()
     await trigger.trigger('click')
@@ -80,7 +204,7 @@ describe('演示用户流程', () => {
     expect(readDemo().rooms.at(-1).display_name).toBe('读书会')
   })
   it('私聊创建复用已有会话并正常关闭对话框', async () => {
-    const wrapper = render(PrivateRoomCreator)
+    const wrapper = render(RoomCreator)
     await wrapper.get('[aria-label="新建私聊"]').trigger('click')
     const search = document.querySelector('[aria-label="搜索用户"]')
     search.value = '陈予'; search.dispatchEvent(new Event('input'))
